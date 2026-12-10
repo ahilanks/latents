@@ -257,6 +257,14 @@ ENV_EOF
     fi
 }
 
+ensure_neon_reviewer() {
+    # Gemini 4 Neon as an automatic reviewer for Claude Code (scripts/setup_neon.sh). Optional: SKIP_NEON=1 skips it,
+    # and a failure only warns. Must run after ensure_pushover_hook, which replaces the whole Stop hook list; this
+    # adds its own Stop hook back. Sign-in is interactive (Google account, once per pod): run `agy` after setup.
+    if [[ "${SKIP_NEON:-0}" == "1" ]]; then echo "  SKIP_NEON=1, skipping"; return; fi
+    bash "${PROJECT_DIR}/scripts/setup_neon.sh" || echo "  WARNING: Neon reviewer setup failed (optional, continuing)"
+}
+
 ensure_ml_stack() {
     # Prebuilt wheels for torch 2.8 / CUDA 12 / cp312, installed with --no-deps so pip can never
     # replace the pod's torch (an unpinned `pip install mamba-ssm` pulls torch 2.15+cu13 and breaks it).
@@ -358,6 +366,7 @@ ensure_bwrap
 ensure_hf_cli
 ensure_claude_cli
 ensure_pushover_hook
+ensure_neon_reviewer
 
 echo ""
 echo "=== Auth Check ==="
@@ -381,6 +390,7 @@ echo "=== Setup Complete ==="
 echo ""
 echo "Notes:"
 echo "  - .env is auto-loaded by setup (WANDB_API_KEY, HF_TOKEN, GH_TOKEN, optional PUSHOVER_*)"
+echo "  - Neon reviewer: run agy once to sign in with Google; turn it off: touch ~/.claude/neon/off"
 echo "  - train: python -m latents.train configs/<cfg>.yaml [key=value ...]   (see README.md)"
 echo "  - ladder: bash scripts/ladder/run_all.sh [--gpus 0,1,2] ; table: python scripts/ladder.py report"
 if [[ -n "${VIRTUAL_ENV:-}" ]]; then echo "  - new shells: source ${VIRTUAL_ENV}/bin/activate"; fi
