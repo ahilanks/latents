@@ -34,7 +34,8 @@ L_TF = Σ_j ‖P(c_≤j) − sg(c̄_{j+1})‖₁        L_R = ‖P(c_≤j, ĉ_{j
    - W&B project `hnet-latents` (team entity `ahilan-uc-berkeley-electrical-engineering-computer-sciences`)
    - HF model repo [`a5ilank/hnet-latents`](https://huggingface.co/a5ilank/hnet-latents), one folder per run: `runs/<name>/`
    - [`logistics.md`](logistics.md): a timestamped log of what was tried and what worked or didn't
-4. Any new dependency goes into `setup.sh`, which is what a fresh pod runs.
+4. Any new dependency goes into `setup.sh`, which is what a fresh pod runs. Project-independent workflow tooling
+   (CLIs, Claude Code notification and review hooks, logins) lives in [`setup/`](setup/README.md), reusable in other repos.
 
 ## Plan
 | Phase | Change vs previous | Pass criterion |
@@ -78,7 +79,8 @@ third_party/hnet    official goombalab/hnet @ 3673fe1 (installed by setup.sh)
 
 ## Usage
 ```bash
-bash setup.sh                                   # deps, pinned kernels, official H-Net, data (SKIP_DATA=1 to skip)
+bash setup.sh                                   # deps, pinned kernels, official H-Net, data (SKIP_DATA=1 to skip),
+                                                # then setup/workflow.sh (CLIs, hooks, reviewer; SKIP_NEON=1 to skip it)
 python -m pytest -q                             # CPU tests (tests/cpu)
 bash scripts/ladder/run_all.sh                  # the whole ladder in NEXT_STEPS.md, gated, on all visible GPUs
 python scripts/ladder.py report                 # rung table with paired deltas and pass/fail

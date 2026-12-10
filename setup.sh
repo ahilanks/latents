@@ -6,28 +6,14 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$PROJECT_DIR"
 
+# Shared helpers (have_cmd, apt_install, load_env) live in setup/lib.sh; the repo-independent workflow tooling
+# (CLIs, Claude Code hooks, the Gemini reviewer, logins) in setup/workflow.sh (see setup/README.md).
+# shellcheck disable=SC1091
+source "${PROJECT_DIR}/setup/lib.sh"
 # .env holds WANDB_/HF_/GH_ creds; the training code also auto-loads it via python-dotenv.
-load_env() {
-    if [[ -f "${PROJECT_DIR}/.env" ]]; then
-        set -a
-        # shellcheck disable=SC1091
-        source "${PROJECT_DIR}/.env"
-        set +a
-    fi
-}
-load_env
+load_env "${PROJECT_DIR}"
 
 mkdir -p runs "${WANDB_DIR:-runs/wandb}"
-
-have_cmd() { command -v "$1" >/dev/null 2>&1; }
-
-# Root on RunPod; the "ubuntu" user with passwordless sudo on Lambda.
-SUDO=""
-if [[ $EUID -ne 0 ]]; then SUDO="sudo"; fi
-apt_install() {
-    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -qq
-    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"
-}
 
 ensure_python_env() {
     # The pinned kernel wheels are CPython 3.12 builds. Use the system python3 when it is 3.12 and pip may install
@@ -69,202 +55,6 @@ require_env() {
     fi
 }
 
-ensure_node_tooling() {
-    export NVM_DIR="${HOME}/.nvm"
-    if [[ ! -s "${NVM_DIR}/nvm.sh" ]]; then
-        echo "Installing nvm"
-        curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/master/install.sh | bash
-    fi
-    set +u
-    # shellcheck disable=SC1091
-    . "${NVM_DIR}/nvm.sh"
-    [[ -s "${NVM_DIR}/bash_completion" ]] && . "${NVM_DIR}/bash_completion"
-    nvm install --lts
-    nvm use --lts
-    nvm alias default 'lts/*'
-    set -u
-    echo "Installing Codex CLI"
-    npm install -g @openai/codex
-}
-
-ensure_gh_cli() {
-    if have_cmd gh; then return; fi
-    echo "Installing GitHub CLI"
-    apt_install gh
-}
-
-ensure_tmux() {
-    if have_cmd tmux; then return; fi
-    echo "Installing tmux"
-    apt_install tmux
-}
-
-ensure_bwrap() {
-    if have_cmd bwrap; then return; fi
-    echo "Installing bwrap"
-    apt_install bubblewrap
-}
-
-ensure_hf_cli() {
-    if have_cmd hf; then return; fi
-    echo "Installing Hugging Face CLI"
-    python3 -m pip install -U "huggingface_hub[cli]"
-}
-
-ensure_claude_cli() {
-    export PATH="${HOME}/.local/bin:${PATH}"
-    if have_cmd claude; then return; fi
-    echo "Installing Claude CLI"
-    curl -fsSL https://claude.ai/install.sh | bash
-    echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
-    export PATH="$HOME/.local/bin:$PATH"
-}
-
-ensure_pushover_hook() {
-    # Pushover phone/laptop notifications for Claude Code (done responding / needs input).
-    # Credentials come from .env (loaded above): the app token as PUSHOVER_APPLICATION_KEY or
-    # PUSHOVER_TOKEN, the user key as PUSHOVER_KEY or PUSHOVER_USER. The hook is always
-    # wired; notifications stay off until both are set.
-    PUSHOVER_TOKEN="${PUSHOVER_TOKEN:-${PUSHOVER_APPLICATION_KEY:-}}"
-    PUSHOVER_USER="${PUSHOVER_USER:-${PUSHOVER_KEY:-}}"
-    local cdir="${HOME}/.claude"
-    mkdir -p "${cdir}/hooks"
-
-    if ! have_cmd jq; then
-        echo "Installing jq (needed by the notification hook)"
-        export DEBIAN_FRONTEND=noninteractive
-        apt_install jq || true
-    fi
-
-    cat > "${cdir}/hooks/pushover-notify.sh" <<'NOTIFY_EOF'
-#!/usr/bin/env bash
-# Claude Code -> Pushover notification hook.
-# Usage:  pushover-notify.sh stop | notification   (hook JSON on stdin)
-EVENT="${1:-stop}"
-INPUT="$(cat)"
-
-if [ -z "${PUSHOVER_TOKEN:-}" ] || [ -z "${PUSHOVER_USER:-}" ]; then
-  [ -f "$HOME/.claude/pushover.env" ] && . "$HOME/.claude/pushover.env"
-fi
-if [ -z "${PUSHOVER_TOKEN:-}" ] || [ -z "${PUSHOVER_USER:-}" ]; then
-  exit 0
-fi
-
-host="$(hostname -s 2>/dev/null || hostname 2>/dev/null || echo host)"
-cwd="$(printf '%s' "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)"
-[ -z "$cwd" ] && cwd="$PWD"
-project="$(basename "$cwd" 2>/dev/null || echo session)"
-
-sid="$(printf '%s' "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)"
-[ -z "$sid" ] && sid="default"
-STATE_DIR="$HOME/.claude/.notif-state"
-marker="$STATE_DIR/$(printf '%s' "$sid" | tr -c 'A-Za-z0-9._-' '_').notified"
-
-tp="$(printf '%s' "$INPUT" | jq -r '.transcript_path // empty' 2>/dev/null)"
-if [ -z "$tp" ] || [ ! -f "$tp" ]; then
-  [ "$sid" != "default" ] && tp="$(find "$HOME/.claude/projects" -type f -name "${sid}.jsonl" 2>/dev/null | head -1)"
-fi
-
-JQ_ACTION='
-  def short($s): if ($s|length) > 160 then ($s[0:159] + "…") else $s end;
-  def detail:
-    .name as $n | (.input // {}) as $i |
-    if   $n=="Bash" then "Run: " + ($i.command // $i.description // "command")
-    elif ($n=="Edit" or $n=="MultiEdit") then "Edit " + ($i.file_path // "")
-    elif $n=="Write" then "Write " + ($i.file_path // "")
-    elif $n=="Read" then "Read " + ($i.file_path // "")
-    elif $n=="NotebookEdit" then "Edit " + ($i.notebook_path // "")
-    elif $n=="WebFetch" then "Fetch " + ($i.url // "")
-    elif $n=="WebSearch" then "Search: " + ($i.query // "")
-    elif $n=="Grep" then "Grep: " + ($i.pattern // "")
-    elif $n=="Glob" then "Glob: " + ($i.pattern // "")
-    elif $n=="Task" then "Task: " + ($i.description // "")
-    elif $n=="AskUserQuestion" then "Question: " + ((try $i.questions[0].question catch "") // "")
-    else $n + ": " + (([$i[]? | select(type=="string")][0]) // "") end;
-  select(.type=="assistant") | .message.content[]? | select(.type=="tool_use") | short(detail)
-'
-
-if [ "$EVENT" = "notification" ]; then
-  msg="$(printf '%s' "$INPUT" | jq -r '.message // empty' 2>/dev/null | tr '\n' ' ' | cut -c1-200)"
-  case "$msg" in
-    *[Ww]aiting*|*[Ii]dle*) exit 0 ;;
-  esac
-  [ -f "$marker" ] && exit 0
-  mkdir -p "$STATE_DIR" 2>/dev/null
-  : > "$marker"
-  action=""
-  [ -n "$tp" ] && [ -f "$tp" ] && action="$(jq -r "$JQ_ACTION" "$tp" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -1)"
-  if [ -n "$action" ]; then
-    msg="$action"
-  else
-    msg="$(printf '%s' "$msg" | sed 's/^Claude //')"
-    [ -z "$msg" ] && msg="needs your input"
-  fi
-  title="⏳ ${project}@${host}"
-  priority=1
-else
-  rm -f "$marker" 2>/dev/null
-  find "$STATE_DIR" -type f -mtime +7 -delete 2>/dev/null
-  msg=""
-  if [ -n "$tp" ] && [ -f "$tp" ]; then
-    msg="$(jq -r 'select(.type=="assistant") | .message.content[]? | select(.type=="text") | (.text | gsub("\n";" "))' "$tp" 2>/dev/null | sed 's/`//g; s/#\{1,6\} //g; s/  */ /g' | grep -v '^[[:space:]]*$' | tail -1 | cut -c1-200)"
-  fi
-  [ -z "$msg" ] && msg="finished responding"
-  title="✅ ${project}@${host}"
-  priority=0
-fi
-
-msg="${msg//"$cwd"\//}"
-msg="${msg//"$HOME"/~}"
-
-curl -sf --max-time 10 \
-  --form-string "token=${PUSHOVER_TOKEN}" \
-  --form-string "user=${PUSHOVER_USER}" \
-  --form-string "title=${title}" \
-  --form-string "message=${msg}" \
-  --form-string "priority=${priority}" \
-  https://api.pushover.net/1/messages.json >/dev/null 2>&1
-exit 0
-NOTIFY_EOF
-    chmod +x "${cdir}/hooks/pushover-notify.sh"
-
-    if [[ -n "${PUSHOVER_TOKEN:-}" && -n "${PUSHOVER_USER:-}" ]]; then
-        touch "${cdir}/pushover.env"; chmod 600 "${cdir}/pushover.env"
-        cat > "${cdir}/pushover.env" <<ENV_EOF
-PUSHOVER_TOKEN=${PUSHOVER_TOKEN}
-PUSHOVER_USER=${PUSHOVER_USER}
-export PUSHOVER_TOKEN PUSHOVER_USER
-ENV_EOF
-        chmod 600 "${cdir}/pushover.env"
-        echo "  Pushover credentials -> ~/.claude/pushover.env"
-    else
-        echo "  PUSHOVER_APPLICATION_KEY/PUSHOVER_KEY not in .env -- hook installed, notifications off"
-    fi
-
-    local settings="${cdir}/settings.json"
-    [[ -f "$settings" ]] || echo '{}' > "$settings"
-    if have_cmd jq; then
-        local tmp; tmp="$(mktemp)"
-        if jq '.hooks.Stop = [{"hooks":[{"type":"command","command":"bash \"$HOME/.claude/hooks/pushover-notify.sh\" stop","async":true}]}]
-               | .hooks.Notification = [{"hooks":[{"type":"command","command":"bash \"$HOME/.claude/hooks/pushover-notify.sh\" notification","async":true}]}]' \
-               "$settings" > "$tmp" 2>/dev/null; then
-            mv "$tmp" "$settings"
-            echo "  Claude Code Stop/Notification hooks -> Pushover"
-        else
-            rm -f "$tmp"
-            echo "  WARNING: could not update $settings (left as-is)"
-        fi
-    fi
-}
-
-ensure_neon_reviewer() {
-    # Gemini 4 Neon as an automatic reviewer for Claude Code (scripts/setup_neon.sh). Optional: SKIP_NEON=1 skips it,
-    # and a failure only warns. Must run after ensure_pushover_hook, which replaces the whole Stop hook list; this
-    # adds its own Stop hook back. Sign-in is interactive (Google account, once per pod): run `agy` after setup.
-    if [[ "${SKIP_NEON:-0}" == "1" ]]; then echo "  SKIP_NEON=1, skipping"; return; fi
-    bash "${PROJECT_DIR}/scripts/setup_neon.sh" || echo "  WARNING: Neon reviewer setup failed (optional, continuing)"
-}
-
 ensure_ml_stack() {
     # Prebuilt wheels for torch 2.8 / CUDA 12 / cp312, installed with --no-deps so pip can never
     # replace the pod's torch (an unpinned `pip install mamba-ssm` pulls torch 2.15+cu13 and breaks it).
@@ -304,27 +94,6 @@ for s in ['000','001','002','013']:
     python3 -m latents.prepare_data
 }
 
-configure_optional_auth() {
-    if have_cmd gh; then
-        if [[ -n "${GH_TOKEN:-}" ]]; then
-            printf '%s' "$GH_TOKEN" | gh auth login --with-token >/dev/null 2>&1 || true
-        fi
-        gh auth setup-git || true
-        gh auth status || true
-    fi
-    if have_cmd hf; then
-        if [[ -n "${HF_TOKEN:-}" ]]; then
-            hf auth login --token "$HF_TOKEN" >/dev/null 2>&1 || true
-        fi
-        hf auth whoami || true
-    fi
-    if have_cmd wandb; then
-        if [[ -n "${WANDB_API_KEY:-}" ]]; then
-            wandb login --relogin "$WANDB_API_KEY" >/dev/null 2>&1 || true
-        fi
-    fi
-}
-
 echo "=== H-Net Latents Setup ==="
 ensure_python_env
 
@@ -358,19 +127,7 @@ echo "=== Preparing data (FineWeb-Edu sample-10BT -> byte/GPT-2 streams) ==="
 ensure_data
 
 echo ""
-echo "=== Installing CLI tooling ==="
-ensure_node_tooling
-ensure_tmux
-ensure_gh_cli
-ensure_bwrap
-ensure_hf_cli
-ensure_claude_cli
-ensure_pushover_hook
-ensure_neon_reviewer
-
-echo ""
-echo "=== Auth Check ==="
-configure_optional_auth
+bash "${PROJECT_DIR}/setup/workflow.sh"
 
 echo ""
 echo "=== GPU Check ==="
@@ -390,7 +147,7 @@ echo "=== Setup Complete ==="
 echo ""
 echo "Notes:"
 echo "  - .env is auto-loaded by setup (WANDB_API_KEY, HF_TOKEN, GH_TOKEN, optional PUSHOVER_*)"
-echo "  - Neon reviewer: run agy once to sign in with Google; turn it off: touch ~/.claude/neon/off"
+echo "  - Gemini reviewer: sign in once per pod (Claude does it from the chat: setup/neon_login.sh); off: touch ~/.claude/neon/off"
 echo "  - train: python -m latents.train configs/<cfg>.yaml [key=value ...]   (see README.md)"
 echo "  - ladder: bash scripts/ladder/run_all.sh [--gpus 0,1,2] ; table: python scripts/ladder.py report"
 if [[ -n "${VIRTUAL_ENV:-}" ]]; then echo "  - new shells: source ${VIRTUAL_ENV}/bin/activate"; fi
