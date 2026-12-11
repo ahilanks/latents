@@ -1,0 +1,6 @@
+decode from gold (rec)   loss   7.556  grad norm router    0.330  encoder   10.124  main   22.015
+answer readout           loss   8.478  grad norm router    0.377  encoder   30.518  main   37.946
+sigreg                   loss   0.856  grad norm router    0.008  encoder    0.314  main    0.724
+written reasoning        loss   0.430  grad norm router    0.000  encoder    0.018  main    0.054
+
+[exited with code 0]

@@ -1,0 +1,101 @@
+{
+ "name": "COTH2-c1-s0",
+ "mode": "cot",
+ "args": {
+  "mode": "cot",
+  "name": "COTH2-c1-s0",
+  "init": "runs/C-B1-plain-cot",
+  "seed": 0,
+  "steps": 4000,
+  "batch": 64,
+  "lr": 0.0005,
+  "wd": 0.1,
+  "warmup_frac": 0.05,
+  "floor": 0.15,
+  "clip": 1.0,
+  "K": 2,
+  "M": 2,
+  "J": 32,
+  "s_ro": 3,
+  "p_ro": 0.35,
+  "p_drop": 0.0,
+  "alpha_g": 0.5,
+  "w_cot": 3.0,
+  "byte_mult": 1.0,
+  "q_ratio": 1,
+  "lambda_ramp": 3000,
+  "w_sig": 1.0,
+  "sig_pred": 1,
+  "t_max": 12,
+  "positions": "shared",
+  "step_emb": 0,
+  "Ls": 16,
+  "La": 4,
+  "train_steps": "2,6",
+  "eval_every": 500,
+  "no_test": false
+ },
+ "valid": {
+  "acc": 0.995,
+  "by_steps": {
+   "2": 1.0,
+   "3": 1.0,
+   "4": 1.0,
+   "5": 1.0,
+   "6": 0.975
+  },
+  "bytes_written": 59.295
+ },
+ "health": {
+  "web_bpb": 9.864602901968288,
+  "web_cut_rate": 0.278961181640625,
+  "web_p_mid": 0.4736328125,
+  "web_main_state_norm": 692.9093627929688,
+  "web_main_state_const": 0.8810140490531921,
+  "web_main_variation": 0.05632932856678963,
+  "web_main_rank": 6.711738586425781,
+  "web_enc_cos_next": 0.09856535494327545,
+  "web_swap_nats": 0.05616474151611328,
+  "reason_bpb": 0.6730875977728571,
+  "reason_cut_rate": 0.1915283203125,
+  "reason_p_mid": 0.61279296875,
+  "reason_main_state_norm": 1014.0657958984375,
+  "reason_main_state_const": 0.5649245381355286,
+  "reason_main_variation": 0.46206068992614746,
+  "reason_main_rank": 8.173667907714844,
+  "reason_enc_cos_next": 0.17925772070884705,
+  "reason_swap_nats": 1.050640493631363,
+  "reason_cut_rate_question": 0.16738325357437134,
+  "reason_cut_rate_rest": 0.19535987079143524
+ },
+ "test": {
+  "acc": 0.94,
+  "by_steps": {
+   "2": 1.0,
+   "3": 1.0,
+   "4": 1.0,
+   "5": 1.0,
+   "6": 0.993006993006993,
+   "7": 0.9438596491228071,
+   "8": 0.6421052631578947
+  },
+  "bytes_written": 72.362
+ },
+ "long": {
+  "acc": 0.628,
+  "by_steps": {
+   "2": 1.0,
+   "3": 1.0,
+   "4": 1.0,
+   "5": 1.0,
+   "6": 1.0,
+   "7": 0.9835164835164835,
+   "8": 0.6318681318681318,
+   "9": 0.1813186813186813,
+   "10": 0.054945054945054944,
+   "11": 0.03314917127071823,
+   "12": 0.016574585635359115
+  },
+  "bytes_written": 86.8425
+ }
+}

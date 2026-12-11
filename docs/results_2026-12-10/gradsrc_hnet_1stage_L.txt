@@ -1,0 +1,10 @@
+packed ce                       1.374  router    0.00592  encoder      0.429  main       6.55  decoder      0.744  new          0
+packed ratio                    1.974  router      0.111  encoder       1.06  main          0  decoder          0  new          0
+single written (incl ratio)     2.194  router    0.00718  encoder      0.969  main       6.53  decoder       1.86  new          0
+q ratio (P)                     2.395  router      0.186  encoder       2.28  main          0  decoder          0  new     0.0335
+jepa                            2.033  router       1.08  encoder        142  main    1.5e+03  decoder        321  new   4.14e+03
+done                            0.696  router    0.00638  encoder      0.983  main       9.85  decoder       2.62  new       23.2
+rec                             6.900  router      0.139  encoder         45  main        196  decoder       32.4  new        240
+ans                             7.051  router        582  encoder   5.27e+04  main   5.72e+05  decoder   1.72e+05  new   1.64e+06
+sigreg                          0.929  router   0.000297  encoder      0.147  main      0.677  decoder      0.436  new    0.00479
+web cut rate -> N 4.716981132075472

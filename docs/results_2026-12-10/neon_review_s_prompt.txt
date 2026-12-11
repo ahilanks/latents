@@ -1,0 +1,14 @@
+You are the main advisor on this research project (repo: current directory). Read-only: any command and CPU checks (CUDA_VISIBLE_DEVICES=""), never edit/create/delete project files, never launch training or touch processes; scratch only in /tmp/neon/. If a check needs the GPU, write the exact script for Claude to run. ~15 minutes.
+
+Claude implemented your review r plan: scripts/show_cuts.py load_official (raw state dict + third_party/hnet/configs json, N=6), --micro_batch accumulation in scripts/stepjepa_hnet.py (packed-window part once, problems in equal micro-batches). Smoke test on runs/official/hnet_1stage_L ran: step 0 web bpb 0.878, web cut rate 0.212 (-> 1/N = 4.7, not 6), reasoning bpb 1.93, main state norm ~3300; but the FIRST update had grad norm 1.57e7 (clipped to 1).
+Per-term gradient norms at the official checkpoint (scripts/stepjepa_gradsrc_big.py, batch 8 four-step problems; logs/stepjepa/gradsrc_hnet_1stage_L.txt), router / encoder / main / decoder+lm_head / new StepJEPA params:
+packed ce 1.37: 0.006 / 0.43 / 6.5 / 0.74 / 0
+packed ratio 1.97: 0.11 / 1.06 / 0 / 0 / 0
+single written 2.19: 0.007 / 0.96 / 6.5 / 1.9 / 0
+q ratio (P) 2.40: 0.19 / 2.3 / 0 / 0 / 0.03
+jepa 1.93: 0.002 / 3.7 / 5.4 / 0.45 / 13.3
+done 0.69: ~0 / 0.8 / 1.2 / 0.05 / 3.0
+rec 7.49: 0.29 / 802 / 2.0e4 / 345 / 4.3e3
+ans 6.66: 8.0 / 1.4e5 / 1.5e5 / 9.1e3 / 4.6e5
+sigreg 0.96: ~0 / 0.12 / 0.6 / 0.3 / 0.005
+So the decoding losses that go through the forced-cut canvases (rec: step canvas from latent prefix; ans: readout with answer canvas BOS+digits, forced cuts at bytes 0,1) explode, ~1e4-1e5x the written loss; on C-B1 they were ~30x. Please find the cause (e.g. the official model's dechunk / residual / selected_probs at forced cuts with p=1 exactly (STE / EMA division?), 1-byte chunks, the latent slots' scale vs the official main network's input scale (encoder state norms), RMSNorm on tiny inputs, rotary 48 dims, or bf16) and give the simplest end-to-end fix, plus N (6 vs measured 4.7). Then confirm the launch flags from review r (lr 1.5e-4, batch 64 micro 16, 2500 steps, lambda ramp 1500) or change them. Numbered, short; one-line decision.

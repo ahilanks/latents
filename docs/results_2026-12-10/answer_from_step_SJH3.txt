@@ -1,0 +1,4 @@
+SJH3-c1-s0, answer read from the text of the last predicted step (D decode, value after the last "="):
+valid 200: teacher-forced 82.5%, closed-loop 15.0% (by steps 2-6: 10/15/22.5/12.5/15)
+test 2000: teacher-forced 71.6%, closed-loop 14.7% (2-8: 23.8/15.4/18.9/17.5/18.9/7.7/0.7)
+Compare readout R: teacher-forced 15-30%, closed-loop 12-20%; test R closed-loop 12.2%.

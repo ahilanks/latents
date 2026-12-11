@@ -65,10 +65,31 @@ def ends_bpe(data: bytes):
     return e
 
 
+def load_official(run, dev, N=6):
+    """runs/official/<name>/<name>.pt (cartesia-ai release) with third_party/hnet/configs/<name>.json; bytes, BOS 254.
+    N: target compression for the ratio loss (the released 1-stage models use 6)."""
+    import json
+    from pathlib import Path
+    from latents.models import build_model
+    name = Path(run).name
+    j = json.load(open(ROOT / "third_party/hnet/configs" / f"{name}.json"))
+    a = j.get("attn_cfg", {})
+    mc = dict(arch_layout=j["arch_layout"], d_model=j["d_model"], d_intermediate=j["d_intermediate"],
+              vocab_size=j["vocab_size"], vocab_size_padded=j["vocab_size"], ssm_cfg=j.get("ssm_cfg", {}),
+              num_heads=a["num_heads"], rotary_emb_dim=a["rotary_emb_dim"], window_size=a["window_size"],
+              tokenizer="bytes", pool_k=0, alpha=0.03, N=N)
+    model = build_model(mc, device=dev)
+    sd = torch.load(ROOT / run / f"{name}.pt", map_location=dev, weights_only=False)
+    model.load_state_dict(sd.get("model", sd) if isinstance(sd, dict) and "model" in sd else sd)
+    return {"model": mc, "name": name, "official": True}, model.eval(), None
+
+
 def load_any(run, dev):
     """A trained run, with or without a latent objective (normal H-Nets have none)."""
     from latents import latent as latent_lib
     from latents.models import build_model
+    if not (ROOT / run / "final.pt").exists():  # an official H-Net checkpoint: raw state dict + its config json
+        return load_official(run, dev)
     ck = torch.load(ROOT / run / "final.pt", map_location=dev, weights_only=False)
     cfg = ck["cfg"]
     model = build_model(cfg["model"], device=dev)

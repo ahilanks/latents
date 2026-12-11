@@ -1,0 +1,58 @@
+Findings ordered from most severe to least severe. No files were modified.
+
+1. **[scripts/eval_suite.py](file:///workspace/latents/scripts/eval_suite.py#L277-L298), [scripts/eval_suite.py](file:///workspace/latents/scripts/eval_suite.py#L311-L326): `task_bpb` and `task_perturb` evaluate BPE and byte models on different byte spans**
+   - **What is wrong:** `Scorer.text_bpb` caps evaluation by number of model context windows (`n = min((len(toks) - 1) // L, max_windows)`), where `L = self.L` is `8192` bytes for H-Net/byte models (`2,097,152` bytes for `max_windows=256`; `524,288` bytes for `max_windows=64`) versus `1792` tokens for the GPT-2 BPE model (`458,752` / `114,688` tokens). Because BPE averages far fewer than `4.57` bytes/token on code, non-English UTF-8 text, and `antspeak`, BPE is scored on a much shorter prefix of each file than byte models.
+   - **Concrete scenario:** Checked with `.venv/bin/python` + `tiktoken`: on `antspeak` over the first 1 MB of `data/fwe/val.u8` (`1,992,962` bytes / `1,160,304` GPT-2 tokens), `64` BPE windows cover only **`196,070` bytes** vs **`524,288` bytes** for byte models; on Chinese UTF-8 (`~1.6` bytes/token), `256` BPE windows cover **`~734 KB`** vs **`2,097,152` bytes** (`~35%` of the byte models' prefix). Reported OOD BPB and `antspeak` perturbation comparisons between BPE and byte models in [logistics.md](file:///workspace/latents/logistics.md#L302-L318) are therefore not computed over the same bytes.
+   - **Confidence:** Confirmed by reading the code and running the tokenization check.
+
+2. **[scripts/lf_train.py](file:///workspace/latents/scripts/lf_train.py#L125), [scripts/lf_train.py](file:///workspace/latents/scripts/lf_train.py#L141-L142), [logistics.md](file:///workspace/latents/logistics.md#L1080): `LF-plain-s0` / `LF-fb-s0` validation BPB is not evaluated on the same eval set or context length as the H-Net runs it is compared against**
+   - **What is wrong:** `lf_train.py` evaluates `val/bpb_p*` on `eval_windows = 64` evenly spaced `2048`-byte windows (`131,072` bytes = `1.6%` of `data/fwe/val.u8`) at context length `2048`, whereas all H-Net runs (`side-p06-plain-s0`, `HP-plain-s0`) evaluate `val/bpb` on the full `8,000,594`-byte `val.u8` at context length `8192` in [latents/train.py](file:///workspace/latents/latents/train.py#L343-L347).
+   - **Concrete scenario:** In [logistics.md](file:///workspace/latents/logistics.md#L1080), `LF-plain-s0` (`1.177` BPB) and `LF-fb-s0` (`1.359` BPB) are compared against `side-p06-plain-s0` / `HP-plain-s0` (`1.362–1.367` BPB) without noting that `LF-*` is scored on a 64-window `131 KB` subsample at `seq_len=2048` rather than the full `8 MB` validation stream at `seq_len=8192` (besides the optimizer/batch/step differences already noted). (`LF-fb-s0` vs `LF-plain-s0` is internally consistent.)
+   - **Confidence:** Confirmed by reading the code.
+
+3. **[scripts/eval_suite.py](file:///workspace/latents/scripts/eval_suite.py#L319-L326): `task_perturb` corrupts document-separator bytes (`254`) into UTF-8 replacement characters even in `"clean"`**
+   - **What is wrong:** `val = np.fromfile(...).tobytes().decode("utf-8", "replace")` decodes raw `val.u8` bytes as UTF-8, which replaces every `0xfe` (`254`, the `BOS` document separator) with `\ufffd` (3 UTF-8 bytes `\xef\xbf\xbd`), and `antspeak` (`" ".join(s)`) then inserts spaces around those replacement characters.
+   - **Concrete scenario:** Checked on the first `1,000,000` bytes of `data/fwe/val.u8`: it contains **`221`** `254` bytes, producing `221` `\ufffd` characters (`1,000,442` re-encoded bytes). Thus `"clean"` in `task_perturb` is not intact `val.u8`, and for BPE models the `254` document boundaries are turned into `\ufffd` byte-fallback tokens rather than `<|endoftext|>`.
+   - **Confidence:** Confirmed by reading the code and running the check on `data/fwe/val.u8`.
+
+4. **[latents/models.py](file:///workspace/latents/latents/models.py#L381-L385): `chunk_pool="mean"` silently undoes hole zeroing if combined with `holes`**
+   - **What is wrong:** Line 383 zeros hole chunk inputs (`hc = torch.where(holes[bp.boundary_mask][:, None], torch.zeros_like(hc), hc)`), and immediately afterward lines 384–385 run `if o.get("chunk_pool") == "mean": hc = segment_pool(h, ...)`, overwriting the zeroed hole vectors with `h[hole]` (since a hole is a forced 1-byte chunk).
+   - **Concrete scenario:** If any experiment enables both `model.holes` and `model.chunk_pool: mean`, a hole's main-network input receives the encoder's causal state `h[hole]` (which encodes the preceding context) instead of zeros, violating the hole constraint. (All current `configs/holes/*.yaml` runs use `chunk_pool: hard`, so none of the logged hole runs hit this.)
+   - **Confidence:** Confirmed by reading the code.
+
+5. **[latents/health.py](file:///workspace/latents/latents/health.py#L86-L94): `fb_share` and `fb_variation` ignore `center=True`**
+   - **What is wrong:** `batch_health` computes `add = fb(torch.roll(out.z_full, 1, 0)).float()[~first]` without subtracting `causal_row_mean(g, cu1)` when `cfg.get("center")` is enabled, unlike `main_pass` in [latents/models.py](file:///workspace/latents/latents/models.py#L180-L185).
+   - **Concrete scenario:** In a centred loop run (`HL-C-s0`, `configs/holes/loop_holes_center.yaml`), if `fb(z)` learns a constant offset vector `b != 0`, `main_pass` subtracts `b` and feeds `0` into the main network, yet `batch_health` logs `fb_share = ||b|| / ||inp|| > 0` and `fb_variation = 0.0`.
+   - **Confidence:** Confirmed by reading the code.
+
+6. **[latents/holes.py](file:///workspace/latents/latents/holes.py#L83-L99): `after_hole_targets` drops the last byte of a window-clipped word and crosses `BOS` if a hole precedes a document boundary**
+   - **What is wrong:** `out[b, e: stop - 1] = True` sets `stop = we[k]` when a word starts after `e + 1` in `x = w[:-1]`. When that word reaches the end of `x` (`we[k] == len(r)`), `stop - 1 = len(r) - 1` omits the target at `len(r) - 1` (predicting `w[-1]`). In addition, `word_spans(r, SEPS + (mark,))` skips over `BOS` (`254`), so if a word right before `BOS` was deleted by `punch` (which only protects the first/last word of the *window*, not before `BOS`), `searchsorted` jumps across `BOS` to the first word of the next document.
+   - **Concrete scenario:** Confirmed with `.venv/bin/python`: for `w = b"the \x03 fox"` (`x = w[:-1]`), `after_hole_targets(x)` selects targets `[b" ", b"f", b"o"]` and omits `b"x"`; for `w = b"end \x03\xfeNext word "`, it selects `[b"\xfe", b"N", b"e", b"x", b"t"]` across the document boundary. (Edge-effect impact on 8192-byte windows is tiny, ~<0.1% of targets.)
+   - **Confidence:** Confirmed by reading the code and running the CPU check.
+
+7. **[latents/train.py](file:///workspace/latents/latents/train.py#L100-L114), [latents/train.py](file:///workspace/latents/latents/train.py#L530-L538), [latents/train.py](file:///workspace/latents/latents/train.py#L618-L620), [latents/normuon.py](file:///workspace/latents/latents/normuon.py#L93): `NorMuon` on `feedback` diverges slightly from LF's schedule and would break on `plain_now` steps under DDP**
+   - **What is wrong:** (a) Under DDP (`world > 1`), `sync_grads` sets `p.grad = torch.zeros_like(p)` for any parameter with `p.grad is None`; on `plain_now` steps (`rounds=1`), `w_fb` has `p.grad is None`, so `NorMuon.step()` (`if p.grad is not None`) would not skip `w_fb` and would instead decay `momentum_buffer`/`second_momentum_buffer` toward 0 and apply weight decay `lr * wd * p` (`0 * p >= 0` is always True). (b) On single GPU (`HL-L-s0`), `NorMuon` skips `w_fb` on `plain_now` steps so `state["step"]` (used by `momentum_at`) lags behind optimizer steps by ~15%, and `train.py` applies a `1 - sqrt` cooldown instead of LF's linear cooldown (`scripts/lf_train.py:45`).
+   - **Concrete scenario:** Running `configs/holes/loop_holes_lf.yaml` with `torchrun --nproc_per_node=2` would shrink `feedback.net.weight` and corrupt its NorMuon state on every 1-pass step; on 1 GPU (`HL-L-s0`), momentum warmup finishes at ~1412 total steps instead of 1200.
+   - **Confidence:** Confirmed by reading the code.
+
+8. **[scripts/eval_suite.py](file:///workspace/latents/scripts/eval_suite.py#L121-L122): WinoGrande preprocessing inserts a spurious space before post-blank punctuation**
+   - **What is wrong:** `cont = " " + e["sentence"][e["sentence"].index("_") + 1:].strip()` unconditionally prepends `" "` after `_`.
+   - **Concrete scenario:** Whenever `_` is immediately followed by `.`, `,`, or `'s` (e.g., `"... because of _."`), the continuation becomes `" ."` instead of `"."`, altering surface form and GPT-2 BPE tokenization relative to natural text.
+   - **Confidence:** Confirmed by reading the code.
+
+9. **[latents/flops.py](file:///workspace/latents/latents/flops.py#L101-L102), [latents/train.py](file:///workspace/latents/latents/train.py#L650): logged `train_flops` / `perf/mfu` ignores `plain_now` (`rounds=1`)**
+   - **What is wrong:** `step_train_flops` reads `mc["feedback"].get("passes", 2)` instead of `model._feedback_cfg`, so `feedback_mode(model, rounds=1)` on the 15% plain updates is still billed as `passes` main-network passes in `train_flops` and `perf/mfu`.
+   - **Concrete scenario:** For `HL-A-s0` (`passes=4, plain_frac=0.15`), logged main-network train FLOPs assume 4 passes on 100% of steps rather than 85% of steps (~4.5% overcount of total main-network FLOPs).
+   - **Confidence:** Confirmed by reading the code.
+
+10. **[latents/coconut.py](file:///workspace/latents/latents/coconut.py#L252): `Coconut.loss` includes the two forced marker boundaries in `ratio_loss`**
+    - **What is wrong:** Unlike [latents/models.py](file:///workspace/latents/latents/models.py#L428-L436) + [latents/train.py](file:///workspace/latents/latents/train.py#L254-L255), `Coconut.loss` does not exclude the forced cuts at `<start>` and `<stop>` (`prob = [0, 1], mask = True`) from `ratio_of(real & ~mq)`.
+    - **Concrete scenario:** On short reasoning tails (`ratio="parts"`), 2 of the `real & ~mq` boundaries are forced to `1.0`, slightly lowering the target cut rate `1/N` on the remaining unforced bytes (`2` out of `~30–100` bytes).
+    - **Confidence:** Confirmed by reading the code.
+
+11. **[latents/train.py](file:///workspace/latents/latents/train.py#L391-L400): module-global `_PREV_BND` / `_START_BND` cache keys only by `prefix`**
+    - **What is wrong:** `_PREV_BND` and `_START_BND` are module-level dicts keyed only by `prefix`. Calling `evaluate()` on different models in the same process with the same `prefix` (as in `scripts/eval_extra_val.py`) mixes `cuts_kept_from_start` and `bnd_moved` across runs.
+    - **Concrete scenario:** In `scripts/eval_extra_val.py`, the second and subsequent runs compare their first-batch boundaries against the first run's `_START_BND["val"]` (though `eval_extra_val.py` does not print those keys).
+    - **Confidence:** Confirmed by reading the code.
+
+*Note on checked areas with no bugs found:* `latents/tasks.py` and `latents/tasks_logic.py` keep train/val/test seeds disjoint (`seed=0` vs `seed+1=1`; `prepare_math.py` uses `seed+3` / `seed+4`, and `think_train.py`/`coconut_train.py`/`holes_train.py` use `1000+seed`); `latents/models.py` (`main_pass`, `loop_pass`, `causal_row_mean`, `force_cuts`, `segment_pool`), `latents/lf.py`, `latents/normuon.py`, `latents/health.py`'s `participation_ratio`, `main_variation`, `main_state_const`, `swap_nats`, and `evaluate_holes`, and `scripts/holes_eval.py` / `scripts/holes_checks.py` / `scripts/holes_diag.py` / `scripts/coconut_eval.py` match their stated formulas and denominators.

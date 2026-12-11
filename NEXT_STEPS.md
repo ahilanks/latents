@@ -1,6 +1,18 @@
 # Next steps
 
-## Current plan (set 2026-11-23): pretrain a true feedback loop with holes
+## StepJEPA (set 2026-12-10)
+StepJEPA (arXiv 2611.40377): one vector per reasoning step, predicted by the network, fed back until a learned stop
+signal fires; only the answer is written. Diagram `docs/stepjepa_recipe.png`. Order agreed with the user:
+1. Reproduce the paper's 19M from-scratch ProntoQA result with its exact recipe (stop-gradient target included) on a
+   small LLaMA-style Transformer (`scripts/stepjepa_repro.py`, `latents/stepjepa_tf.py`), with the explicit-CoT
+   baseline; log the rank of the step latents.
+2. The same exact recipe on the finished written-reasoning H-Net (`runs/C-B1-plain-cot`): step vectors pooled from the
+   decoder's final states, predicted at main-network draft slots, fed back as main-network inputs; against the plain
+   H-Net; H-Net health panel throughout.
+3. Then: remove the stop-gradient (end to end) and other changes.
+Later, separate: cost-vs-accuracy dynamic halting for loops on free text.
+
+## Previous plan (set 2026-11-23): pretrain a true feedback loop with holes
 
 Diagrams: `docs/holes_recipe.png` (the recipe), `docs/holes_vs_jepa.png` (why not a latent target),
 `docs/variants_2026-11-20.png` (what was tried last session and how it did against the plain H-Net).
